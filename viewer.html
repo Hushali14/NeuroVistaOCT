@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NeuroVista OCT — Segmentation Viewer</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { margin: 0; padding: 24px; background: #0f172a; color: #e2e8f0; }
+    .container { max-width: 1040px; margin: 0 auto; }
+    h1 { margin: 0 0 6px; font-size: 1.5rem; }
+    .sub { color: #94a3b8; margin: 0 0 20px; font-size: 0.92rem; }
+    .controls {
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+      background: #1e293b; padding: 16px; border-radius: 12px; margin-bottom: 20px;
+    }
+    button {
+      background: #2563eb; color: #fff; border: none; padding: 10px 18px;
+      border-radius: 8px; font-weight: 600; cursor: pointer;
+    }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .status { font-size: 0.9rem; color: #cbd5e1; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: #1e293b; padding: 16px; border-radius: 12px; }
+    .card h2 { margin: 0 0 12px; font-size: 1.1rem; }
+    .preview-box {
+      width: 100%; aspect-ratio: 1 / 1; background: #090d16; border-radius: 8px;
+      display: flex; align-items: center; justify-content: center; overflow: hidden;
+    }
+    .preview-box img { width: 100%; height: 100%; object-fit: contain; display: none; }
+    .legend-list { display: flex; flex-direction: column; gap: 10px; }
+    .legend-item {
+      display: flex; align-items: flex-start; gap: 12px;
+      background: #0f172a; padding: 10px 12px; border-radius: 8px;
+    }
+    .swatch {
+      width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0;
+      border: 1px solid rgba(255, 255, 255, 0.25); margin-top: 2px;
+    }
+    .legend-title { font-weight: 600; font-size: 0.95rem; }
+    .legend-meta { font-size: 0.82rem; color: #94a3b8; margin-top: 2px; }
+    .legend-meaning { font-size: 0.85rem; color: #cbd5e1; margin-top: 4px; }
+    .note { margin-top: 18px; font-size: 0.8rem; color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>NeuroVista AI — OCT Layer Overlay Viewer</h1>
+    <p class="sub">Prototype macular OCT5k segmentation preview via <code>POST /predict-oct</code></p>
+
+    <div class="controls">
+      <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp" />
+      <button id="runBtn" type="button">Analyze OCT Scan</button>
+      <span id="statusText" class="status">Select an OCT scan image to begin.</span>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h2>Colorized Segmentation Overlay</h2>
+        <div class="preview-box">
+          <span id="placeholderText" class="status">No overlay rendered yet</span>
+          <img id="overlayImg" alt="OCT Segmentation Overlay" />
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Color &amp; Layer Summary</h2>
+        <div id="legendList" class="legend-list">
+          <div class="status">Legend details will appear here after analysis.</div>
+        </div>
+      </div>
+    </div>
+
+    <p class="note">
+      Prototype note: Macular OCT segmentation preview on matched OCT5k scans only—not for standalone clinical diagnosis, optic nerve head/papilledema detection, or calibrated micron thickness measurements.
+    </p>
+  </div>
+
+  <script>
+    const API_URL = "http://127.0.0.1:8000/predict-oct";
+    const fileInput = document.getElementById("fileInput");
+    const runBtn = document.getElementById("runBtn");
+    const statusText = document.getElementById("statusText");
+    const overlayImg = document.getElementById("overlayImg");
+    const placeholderText = document.getElementById("placeholderText");
+    const legendList = document.getElementById("legendList");
+
+    function renderLegend(items) {
+      legendList.innerHTML = "";
+      items.forEach((item) => {
+        const row = document.createElement("div");
+        row.className = "legend-item";
+
+        const swatch = document.createElement("div");
+        swatch.className = "swatch";
+        swatch.style.backgroundColor = item.class_id === 0 ? "#111827" : item.hex;
+
+        const info = document.createElement("div");
+        info.innerHTML = `
+          <div class="legend-title">${item.label} — ${item.percentage}%</div>
+          <div class="legend-meta">Color: ${item.color_name} (${item.hex}) • Ratio: ${item.pixel_ratio}</div>
+          <div class="legend-meaning">${item.meaning}</div>
+        `;
+
+        row.appendChild(swatch);
+        row.appendChild(info);
+        legendList.appendChild(row);
+      });
+    }
+
+    runBtn.addEventListener("click", async () => {
+      const file = fileInput.files[0];
+      if (!file) {
+        statusText.textContent = "Please choose an OCT image file first.";
+        return;
+      }
+
+      runBtn.disabled = true;
+      statusText.textContent = "Running segmentation on CPU... please wait.";
+
+      try {
+        const formData = new FormData();
+        formData.append("file", file);
+
+        const res = await fetch(API_URL, {
+          method: "POST",
+          body: formData,
+        });
+
+        if (!res.ok) {
+          const errText = await res.text();
+          throw new Error(`HTTP ${res.status}: ${errText}`);
+        }
+
+        const data = await res.json();
+        overlayImg.src = `data:image/png;base64,${data.overlay_png_base64}`;
+        overlayImg.style.display = "block";
+        placeholderText.style.display = "none";
+
+        renderLegend(data.legend_summary || []);
+        statusText.textContent = `Done: ${data.filename} (${data.mask_shape.join("x")})`;
+      } catch (err) {
+        statusText.textContent = `Error: ${err.message}`;
+      } finally {
+        runBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
